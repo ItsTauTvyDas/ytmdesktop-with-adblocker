@@ -7,7 +7,9 @@
 ## Added features to this fork:
 * Added AdBlocker
 * Implemented [NonStop extension](https://github.com/lawfx/YoutubeNonStop/)
-* Updates are disabled because new updated files remove ad-block functionality
+* Updates come from this fork's [releases](https://github.com/ItsTauTvyDas/ytmdesktop-with-adblocker/releases). The app installs
+the newest release on startup (can be turned off in *Settings → General*), and *Settings → About* lets you pick which newer version to install
+* With *Continue where you left off* paused (default), music stays paused when the app opens
 * Added developer console access (`CTRL + SHIFT + I`)
 * Added mp4/mp3 downloader ([yt-dlp](https://github.com/yt-dlp/yt-dlp)) through YouTube's native download button on video right click
 popup menu (**NOTE:** *designed for downloading, not offline playing*). **Only tested on Windows!** If video download fails,
@@ -21,6 +23,13 @@ in `YTM Downloads`.
   <img width="483" height="440" alt="image" src="https://github.com/user-attachments/assets/64293074-104e-465b-a761-53567e500a5b" />
   <img width="689" height="181" alt="image" src="https://github.com/user-attachments/assets/77d4801a-aecc-4a79-920d-9513c6c3bef3" />
 </details>
+
+## Fixed bugs from the original repo:
+* Music started playing when the app opened, even with *Continue where you left off* set to paused
+* *Check for updates* in settings and the update button in the title bar did nothing
+* Fresh installs showed a "Settings not migrated!" warning when there were no old settings to migrate
+* When the app opened on a song page, part of startup failed, so *Always show volume slider* and integrations like ratio volume didn't apply
+* `pnpm typecheck` failed on type errors in the Last.fm and companion server code
 
 Happy listening!
 

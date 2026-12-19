@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from "electron";
+import { app, BaseWindow, BrowserWindow, shell } from "electron";
 import { ChildProcess } from "child_process";
 import fs from "fs/promises";
 import path from "path";
@@ -35,7 +35,7 @@ async function findDownloadedFile(dir: string, videoId: string): Promise<string 
   }
 }
 
-export async function startDownloadFlow(parent: BrowserWindow, videoId: string): Promise<void> {
+export async function startDownloadFlow(parent: BaseWindow, videoId: string): Promise<void> {
   if (active || !/^[\w-]{11}$/.test(videoId)) return;
   active = true;
   const url = `https://www.youtube.com/watch?v=${videoId}`;

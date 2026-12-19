@@ -6,13 +6,16 @@ import { StoreSchema, TrayIconStyle } from "~shared/store/schema";
 import { AuthToken } from "~shared/integrations/companion-server/types";
 import logo from "~assets/icons/ytmd.png";
 import ImSoFreeImage from "~assets/images/imsofree.jpeg";
+import { AppUpdateRelease } from "~shared/autoupdater/types";
 
-declare const YTMD_GIT_COMMIT_HASH: string;
-declare const YTMD_GIT_BRANCH: string;
+declare const YTMD_GIT_COMMIT_HASH: string | undefined;
+declare const YTMD_GIT_BRANCH: string | undefined;
 
 const ytmdVersion = await window.ytmd.getAppVersion();
-const ytmdCommitHash = YTMD_GIT_COMMIT_HASH.substring(0, 7);
+const ytmdCommitHash = YTMD_GIT_COMMIT_HASH?.substring(0, 7);
 const ytmdBranch = YTMD_GIT_BRANCH;
+
+const processVersions = window.ytmd.processVersions;
 
 const isDarwin = window.ytmd.isDarwin;
 const isLinux = window.ytmd.isLinux;
@@ -39,6 +42,7 @@ const lastFM: StoreSchema["lastfm"] = await store.get("lastfm");
 
 const disableHardwareAcceleration = ref<boolean>(general.disableHardwareAcceleration);
 const hideToTrayOnClose = ref<boolean>(general.hideToTrayOnClose);
+const autoUpdate = ref<boolean>(general.autoUpdate ?? true);
 const showNotificationOnSongChange = ref<boolean>(general.showNotificationOnSongChange);
 const startOnBoot = ref<boolean>(general.startOnBoot);
 const startMinimized = ref<boolean>(general.startMinimized);
@@ -62,6 +66,7 @@ const companionServerAuthTokens = ref<AuthToken[]>(
 const companionServerCORSWildcardEnabled = ref<boolean>(integrations.companionServerCORSWildcardEnabled);
 const discordPresenceEnabled = ref<boolean>(integrations.discordPresenceEnabled);
 const lastFMEnabled = ref<boolean>(integrations.lastFMEnabled);
+const enhancedMediaServiceEnabled = ref<boolean>(integrations.enhancedMediaServiceEnabled);
 
 const shortcutPlayPause = ref<string>(shortcuts.playPause);
 const shortcutNext = ref<string>(shortcuts.next);
@@ -70,6 +75,9 @@ const shortcutThumbsUp = ref<string>(shortcuts.thumbsUp);
 const shortcutThumbsDown = ref<string>(shortcuts.thumbsDown);
 const shortcutVolumeUp = ref<string>(shortcuts.volumeUp);
 const shortcutVolumeDown = ref<string>(shortcuts.volumeDown);
+const shortcutVolumeMute = ref<string>(shortcuts.volumeMute);
+const shortcutToggleShuffle = ref<string>(shortcuts.toggleShuffle);
+const shortcutToggleRepeat = ref<string>(shortcuts.toggleRepeat);
 
 const lastFMSessionKey = ref<string>(lastFM.sessionKey);
 const scrobblePercent = ref<number>(lastFM.scrobblePercent);
@@ -77,6 +85,7 @@ const scrobblePercent = ref<number>(lastFM.scrobblePercent);
 store.onDidAnyChange(async newState => {
   disableHardwareAcceleration.value = newState.general.disableHardwareAcceleration;
   hideToTrayOnClose.value = newState.general.hideToTrayOnClose;
+  autoUpdate.value = newState.general.autoUpdate ?? true;
   showNotificationOnSongChange.value = newState.general.showNotificationOnSongChange;
   startOnBoot.value = newState.general.startOnBoot;
   startMinimized.value = newState.general.startMinimized;
@@ -102,6 +111,7 @@ store.onDidAnyChange(async newState => {
   lastFMEnabled.value = newState.integrations.lastFMEnabled;
   lastFMSessionKey.value = newState.lastfm.sessionKey;
   scrobblePercent.value = newState.lastfm.scrobblePercent;
+  enhancedMediaServiceEnabled.value = newState.integrations.enhancedMediaServiceEnabled;
 
   shortcutPlayPause.value = newState.shortcuts.playPause;
   shortcutNext.value = newState.shortcuts.next;
@@ -110,6 +120,9 @@ store.onDidAnyChange(async newState => {
   shortcutThumbsDown.value = newState.shortcuts.thumbsDown;
   shortcutVolumeUp.value = newState.shortcuts.volumeUp;
   shortcutVolumeDown.value = newState.shortcuts.volumeDown;
+  shortcutVolumeMute.value = newState.shortcuts.volumeMute;
+  shortcutToggleShuffle.value = newState.shortcuts.toggleShuffle;
+  shortcutToggleRepeat.value = newState.shortcuts.toggleRepeat;
 });
 
 const discordPresenceConnectionFailed = ref<boolean>(await memoryStore.get("discordPresenceConnectionFailed"));
@@ -121,10 +134,22 @@ const shortcutsThumbsUpRegisterFailed = ref<boolean>(await memoryStore.get("shor
 const shortcutsThumbsDownRegisterFailed = ref<boolean>(await memoryStore.get("shortcutsThumbsDownRegisterFailed"));
 const shortcutsVolumeUpRegisterFailed = ref<boolean>(await memoryStore.get("shortcutsVolumeUpRegisterFailed"));
 const shortcutsVolumeDownRegisterFailed = ref<boolean>(await memoryStore.get("shortcutsVolumeDownRegisterFailed"));
+const shortcutsVolumeMuteRegisterFailed = ref<boolean>(await memoryStore.get("shortcutsVolumeMuteRegisterFailed"));
+const shortcutsToggleShuffleRegisterFailed = ref<boolean>(await memoryStore.get("shortcutsToggleShuffleRegisterFailed"));
+const shortcutsToggleRepeatRegisterFailed = ref<boolean>(await memoryStore.get("shortcutsToggleRepeatRegisterFailed"));
 
 const companionServerAuthWindowEnabled = ref<boolean>(await memoryStore.get("companionServerAuthWindowEnabled"));
 
 const autoUpdaterDisabled = ref<boolean>(await memoryStore.get("autoUpdaterDisabled"));
+const updateErrored = ref<boolean>(await memoryStore.get("autoUpdaterErrored"));
+const updateProgress = ref<number | null>(await memoryStore.get("autoUpdaterProgress"));
+const updateVersion = ref<string | null>(await memoryStore.get("autoUpdaterVersion"));
+const updateReleases = ref<AppUpdateRelease[] | null>(null);
+const updateReleasesError = ref<boolean>(false);
+const loadingUpdateReleases = ref<boolean>(false);
+const selectedUpdateVersion = ref<string>("");
+
+const lastFMAuthenticationStep = ref<number>(await memoryStore.get("lastFMAuthenticationStep"));
 
 memoryStore.onStateChanged(newState => {
   discordPresenceConnectionFailed.value = newState.discordPresenceConnectionFailed;
@@ -136,12 +161,24 @@ memoryStore.onStateChanged(newState => {
   shortcutsThumbsDownRegisterFailed.value = newState.shortcutsThumbsDownRegisterFailed;
   shortcutsVolumeUpRegisterFailed.value = newState.shortcutsVolumeUpRegisterFailed;
   shortcutsVolumeDownRegisterFailed.value = newState.shortcutsVolumeDownRegisterFailed;
+  shortcutsVolumeMuteRegisterFailed.value = newState.shortcutsVolumeMuteRegisterFailed;
+  shortcutsToggleShuffleRegisterFailed.value = newState.shortcutsToggleShuffleRegisterFailed;
+  shortcutsToggleRepeatRegisterFailed.value = newState.shortcutsToggleRepeatRegisterFailed;
 
   companionServerAuthWindowEnabled.value = newState.companionServerAuthWindowEnabled;
 
   safeStorageAvailable.value = newState.safeStorageAvailable;
 
   autoUpdaterDisabled.value = newState.autoUpdaterDisabled;
+  checkingForUpdate.value = newState.autoUpdaterChecking;
+  updateAvailable.value = newState.autoUpdaterAvailable;
+  updateNotAvailable.value = newState.autoUpdaterNotAvailable;
+  updateDownloaded.value = newState.autoUpdaterDownloaded;
+  updateErrored.value = newState.autoUpdaterErrored;
+  updateProgress.value = newState.autoUpdaterProgress;
+  updateVersion.value = newState.autoUpdaterVersion;
+
+  lastFMAuthenticationStep.value = newState.lastFMAuthenticationStep;
 });
 
 async function memorySettingsChanged() {
@@ -150,6 +187,7 @@ async function memorySettingsChanged() {
 
 async function settingsChanged() {
   store.set("general.hideToTrayOnClose", hideToTrayOnClose.value);
+  store.set("general.autoUpdate", autoUpdate.value);
   store.set("general.showNotificationOnSongChange", showNotificationOnSongChange.value);
   store.set("general.startOnBoot", startOnBoot.value);
   store.set("general.startMinimized", startMinimized.value);
@@ -171,6 +209,7 @@ async function settingsChanged() {
   store.set("integrations.discordPresenceEnabled", discordPresenceEnabled.value);
   store.set("integrations.lastFMEnabled", lastFMEnabled.value);
   store.set("lastfm.scrobblePercent", scrobblePercent.value);
+  store.set("integrations.enhancedMediaServiceEnabled", enhancedMediaServiceEnabled.value);
 
   store.set("shortcuts.playPause", shortcutPlayPause.value);
   store.set("shortcuts.next", shortcutNext.value);
@@ -179,6 +218,9 @@ async function settingsChanged() {
   store.set("shortcuts.thumbsDown", shortcutThumbsDown.value);
   store.set("shortcuts.volumeUp", shortcutVolumeUp.value);
   store.set("shortcuts.volumeDown", shortcutVolumeDown.value);
+  store.set("shortcuts.volumeMute", shortcutVolumeMute.value);
+  store.set("shortcuts.toggleShuffle", shortcutToggleShuffle.value);
+  store.set("shortcuts.toggleRepeat", shortcutToggleRepeat.value);
 }
 
 async function settingChangedRequiresRestart() {
@@ -232,9 +274,31 @@ function restartApplicationForUpdate() {
   window.ytmd.restartApplicationForUpdate();
 }
 
-function checkForUpdates() {
-  window.ytmd.checkForUpdates();
-  checkingForUpdate.value = true;
+async function checkForUpdates() {
+  loadingUpdateReleases.value = true;
+  updateReleasesError.value = false;
+  try {
+    updateReleases.value = await window.ytmd.listAppUpdates();
+    selectedUpdateVersion.value = (updateReleases.value.find(release => !release.prerelease) ?? updateReleases.value[0])?.version ?? "";
+  } catch {
+    updateReleases.value = null;
+    updateReleasesError.value = true;
+  } finally {
+    loadingUpdateReleases.value = false;
+  }
+}
+
+function installSelectedUpdate() {
+  if (selectedUpdateVersion.value) window.ytmd.installAppUpdate(selectedUpdateVersion.value);
+}
+
+function openReleasesPage() {
+  window.ytmd.openReleasesPage();
+}
+
+async function openDownloadsFolder() {
+  const error = await window.ytmd.openDownloadsFolder();
+  if (error) console.warn("Could not open downloads folder:", error);
 }
 
 async function logoutLastFM() {
@@ -244,32 +308,8 @@ async function logoutLastFM() {
   await settingsChanged();
 }
 
-window.ytmd.handleCheckingForUpdate(() => {
-  checkingForUpdate.value = true;
-});
-
-window.ytmd.handleUpdateAvailable(() => {
-  checkingForUpdate.value = false;
-  updateAvailable.value = true;
-  updateNotAvailable.value = false;
-});
-
-window.ytmd.handleUpdateNotAvailable(() => {
-  checkingForUpdate.value = false;
-  updateNotAvailable.value = true;
-  updateAvailable.value = false;
-});
-
-window.ytmd.handleUpdateDownloaded(() => {
-  checkingForUpdate.value = false;
-  updateNotAvailable.value = false;
-  updateAvailable.value = false;
-  updateDownloaded.value = true;
-});
-
-async function openDownloadsFolder() {
-  const error = await window.ytmd.openDownloadsFolder();
-  if (error) console.warn("Could not open downloads folder:", error);
+function stepLastFMAuth() {
+  window.ytmd.lastFMStepAuthenticate();
 }
 </script>
 
@@ -277,24 +317,97 @@ async function openDownloadsFolder() {
   <div class="settings-container">
     <div class="content-container">
       <ul class="sidebar">
-        <li :class="{ active: currentTab === 1 }" @click="changeTab(1)"><span class="material-symbols-outlined">settings_applications</span>General</li>
-        <li :class="{ active: currentTab === 2 }" @click="changeTab(2)"><span class="material-symbols-outlined">brush</span>Appearance</li>
-        <li :class="{ active: currentTab === 3 }" @click="changeTab(3)"><span class="material-symbols-outlined">music_note</span>Playback</li>
-        <li :class="{ active: currentTab === 4 }" @click="changeTab(4)"><span class="material-symbols-outlined">wifi_tethering</span>Integrations</li>
-        <li :class="{ active: currentTab === 5 }" @click="changeTab(5)"><span class="material-symbols-outlined">keyboard</span>Shortcuts</li>
-        <span class="push"></span>
-        <li :class="{ active: currentTab === 727 }" @click="changeTab(727)"><span class="material-symbols-outlined">extension</span>Extensions</li>
-        <li :class="{ active: currentTab === 99 }" @click="changeTab(99)"><span class="material-symbols-outlined">info</span>About</li>
+        <li
+          :class="{ active: currentTab === 1 }"
+          @click="changeTab(1)"
+        >
+          <span class="material-symbols-outlined">settings_applications</span>General
+        </li>
+        <li
+          :class="{ active: currentTab === 2 }"
+          @click="changeTab(2)"
+        >
+          <span class="material-symbols-outlined">brush</span>Appearance
+        </li>
+        <li
+          :class="{ active: currentTab === 3 }"
+          @click="changeTab(3)"
+        >
+          <span class="material-symbols-outlined">music_note</span>Playback
+        </li>
+        <li
+          :class="{ active: currentTab === 4 }"
+          @click="changeTab(4)"
+        >
+          <span class="material-symbols-outlined">wifi_tethering</span>Integrations
+        </li>
+        <li
+          :class="{ active: currentTab === 5 }"
+          @click="changeTab(5)"
+        >
+          <span class="material-symbols-outlined">keyboard</span>Shortcuts
+        </li>
+        <span class="push" />
+        <li
+          :class="{ active: currentTab === 727 }"
+          @click="changeTab(727)"
+        >
+          <span class="material-symbols-outlined">extension</span>Extensions
+        </li>
+        <li
+          :class="{ active: currentTab === 99 }"
+          @click="changeTab(99)"
+        >
+          <span class="material-symbols-outlined">info</span>About
+        </li>
       </ul>
       <div class="content">
-        <div v-if="requiresRestart" class="restart-banner">
-          <p class="message"><span class="material-symbols-outlined">autorenew</span> Restart app to apply changes</p>
-          <button class="restart-button" @click="restartApplication">Restart</button>
+        <div
+          v-if="requiresRestart"
+          class="restart-banner"
+        >
+          <p class="message">
+            <span class="material-symbols-outlined">autorenew</span> Restart app to apply changes
+          </p>
+          <button
+            class="restart-button"
+            @click="restartApplication"
+          >
+            Restart
+          </button>
         </div>
-        <div v-if="currentTab === 1" class="general-tab">
-          <YTMDSetting v-if="!isDarwin" v-model="hideToTrayOnClose" type="checkbox" name="Hide to tray on close" @change="settingsChanged" />
-          <YTMDSetting v-model="showNotificationOnSongChange" type="checkbox" name="Show notification on song change" @change="settingsChanged" />
-          <YTMDSetting v-model="startOnBoot" type="checkbox" name="Start on boot" @change="settingsChanged" />
+        <div
+          v-if="currentTab === 1"
+          class="general-tab"
+        >
+          <YTMDSetting
+            v-if="!isDarwin"
+            v-model="hideToTrayOnClose"
+            type="checkbox"
+            name="Hide to tray on close"
+            @change="settingsChanged"
+          />
+          <YTMDSetting
+            v-model="showNotificationOnSongChange"
+            type="checkbox"
+            name="Show notification on song change"
+            @change="settingsChanged"
+          />
+          <YTMDSetting
+            v-model="startOnBoot"
+            type="checkbox"
+            name="Start on boot"
+            @change="settingsChanged"
+          />
+          <YTMDSetting
+            v-model="autoUpdate"
+            type="checkbox"
+            name="Automatically install updates"
+            description="Checks the ytmdesktop-with-adblocker GitHub releases on startup and installs the newest version"
+            :disabled="autoUpdaterDisabled"
+            disabled-message="Updates can't be installed on this platform or build"
+            @change="settingsChanged"
+          />
           <!--<div class="setting">
             <p>Start minimized</p>
             <input v-model="startMinimized" @change="settingsChanged" class="toggle" type="checkbox" />
@@ -308,9 +421,23 @@ async function openDownloadsFolder() {
           />
         </div>
 
-        <div v-if="currentTab === 2" class="appearance-tab">
-          <YTMDSetting v-model="alwaysShowVolumeSlider" type="checkbox" name="Always show volume slider" @change="settingsChanged" />
-          <YTMDSetting v-model="customCSSEnabled" type="checkbox" name="Custom CSS" @change="settingsChanged" />
+        <div
+          v-if="currentTab === 2"
+          class="appearance-tab"
+        >
+          <YTMDSetting
+            v-model="alwaysShowVolumeSlider"
+            type="checkbox"
+            name="Always show volume slider"
+            description="This feature only works on the old player bar and may not work for you"
+            @change="settingsChanged"
+          />
+          <YTMDSetting
+            v-model="customCSSEnabled"
+            type="checkbox"
+            name="Custom CSS"
+            @change="settingsChanged"
+          />
           <YTMDSetting
             v-if="customCSSEnabled"
             v-model="customCSSPath"
@@ -321,7 +448,15 @@ async function openDownloadsFolder() {
             @file-change="settingChangedFile"
             @clear="removeCustomCSSPath"
           />
-          <YTMDSetting v-model="zoom" type="range" max="300" min="30" step="10" name="Zoom" @change="settingsChanged" />
+          <YTMDSetting
+            v-model="zoom"
+            type="range"
+            max="300"
+            min="30"
+            step="10"
+            name="Zoom"
+            @change="settingsChanged"
+          />
           <YTMDSetting
             v-if="isLinux"
             v-model="trayIconStyle"
@@ -332,8 +467,17 @@ async function openDownloadsFolder() {
           />
         </div>
 
-        <div v-if="currentTab === 3" class="playback-tab">
-          <YTMDSetting v-model="continueWhereYouLeftOff" name="Continue where you left off" type="checkbox" @change="settingsChanged" />
+        <div
+          v-if="currentTab === 3"
+          class="playback-tab"
+        >
+          <YTMDSetting
+            v-model="continueWhereYouLeftOff"
+            name="Continue where you left off"
+            description="If you're signed in this feature can be turned off"
+            type="checkbox"
+            @change="settingsChanged"
+          />
           <YTMDSetting
             v-if="continueWhereYouLeftOff"
             v-model="continueWhereYouLeftOffPaused"
@@ -342,12 +486,31 @@ async function openDownloadsFolder() {
             name="Pause on application launch"
             @change="settingsChanged"
           />
-          <YTMDSetting v-model="progressInTaskbar" type="checkbox" name="Show track progress on taskbar" @change="settingsChanged" />
-          <YTMDSetting v-model="enableSpeakerFill" type="checkbox" restart-required name="Enable speaker fill" @change="settingChangedRequiresRestart" />
-          <YTMDSetting v-model="ratioVolume" type="checkbox" name="Ratio volume" @change="settingsChanged" />
+          <YTMDSetting
+            v-model="progressInTaskbar"
+            type="checkbox"
+            name="Show track progress on taskbar"
+            @change="settingsChanged"
+          />
+          <YTMDSetting
+            v-model="enableSpeakerFill"
+            type="checkbox"
+            restart-required
+            name="Enable speaker fill"
+            @change="settingChangedRequiresRestart"
+          />
+          <YTMDSetting
+            v-model="ratioVolume"
+            type="checkbox"
+            name="Ratio volume"
+            @change="settingsChanged"
+          />
         </div>
 
-        <div v-if="currentTab === 4" class="integrations-tab">
+        <div
+          v-if="currentTab === 4"
+          class="integrations-tab"
+        >
           <YTMDSetting
             v-model="companionServerEnabled"
             type="checkbox"
@@ -386,33 +549,58 @@ async function openDownloadsFolder() {
             <table class="authorized-companions-table">
               <thead>
                 <tr>
-                  <th class="companion">Companion</th>
-                  <th class="version">Version</th>
-                  <th class="controls"></th>
+                  <th class="companion">
+                    Companion
+                  </th>
+                  <th class="version">
+                    Version
+                  </th>
+                  <th class="controls" />
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="authToken in companionServerAuthTokens" :key="authToken.appId">
+                <tr
+                  v-for="authToken in companionServerAuthTokens"
+                  :key="authToken.appId"
+                >
                   <td class="companion">
-                    <span class="name">{{ authToken.appName }}</span
-                    ><br />
+                    <span class="name">{{ authToken.appName }}</span><br>
                     <span class="id">{{ authToken.appId }}</span>
                   </td>
-                  <td class="version">{{ authToken.appVersion }}</td>
+                  <td class="version">
+                    {{ authToken.appVersion }}
+                  </td>
                   <td class="controls">
-                    <button @click="deleteCompanionAuthToken(authToken.appId)"><span class="material-symbols-outlined">delete</span></button>
+                    <button @click="deleteCompanionAuthToken(authToken.appId)">
+                      <span class="material-symbols-outlined">delete</span>
+                    </button>
                   </td>
                 </tr>
               </tbody>
             </table>
-            <div v-if="companionServerAuthTokens.length === 0" class="no-authorized-companions">
+            <div
+              v-if="companionServerAuthTokens.length === 0"
+              class="no-authorized-companions"
+            >
               <td>No authorized companions</td>
             </div>
           </YTMDSetting>
-          <YTMDSetting v-model="discordPresenceEnabled" type="checkbox" name="Discord rich presence" @change="settingsChanged" />
-          <div v-if="discordPresenceEnabled && discordPresenceConnectionFailed" class="setting indented">
-            <p class="discord-failure">Discord connection could not be established after 30 attempts</p>
-            <button @click="restartDiscordPresence">Retry</button>
+          <YTMDSetting
+            v-model="discordPresenceEnabled"
+            type="checkbox"
+            name="Discord rich presence"
+            @change="settingsChanged"
+          />
+          <div
+            v-if="discordPresenceEnabled && discordPresenceConnectionFailed"
+            class="setting indented"
+          >
+            <p class="discord-failure">
+              Discord connection could not be established after 30 attempts
+            </p>
+            <button @click="restartDiscordPresence">
+              Retry
+            </button>
           </div>
           <YTMDSetting
             v-model="lastFMEnabled"
@@ -422,15 +610,51 @@ async function openDownloadsFolder() {
             disabled-message="This integration cannot be enabled due to safeStorage being unavailable"
             @change="settingsChanged"
           />
-          <div v-if="lastFMEnabled" class="setting indented">
+          <div
+            v-if="lastFMEnabled"
+            class="setting indented"
+          >
             <div class="name-with-description">
               <p class="description">
                 User is Authenticated:
-                <span v-if="lastFMSessionKey" style="color: #4caf50">Yes</span>
-                <span v-else style="color: #ff1100">No</span>
+                <span
+                  v-if="lastFMSessionKey"
+                  style="color: #4caf50"
+                >Yes</span>
+                <span
+                  v-else
+                  style="color: #ff1100"
+                >No</span>
               </p>
             </div>
-            <button v-if="lastFMSessionKey" @click="logoutLastFM">Logout</button>
+            <button
+              v-if="lastFMSessionKey"
+              @click="logoutLastFM"
+            >
+              Logout
+            </button>
+          </div>
+          <div
+            v-if="lastFMEnabled && lastFMAuthenticationStep === 0"
+            class="setting indented"
+          >
+            <p>
+              Continue setup in your browser then come back here when you're done
+            </p>
+            <button @click="stepLastFMAuth">
+              Authorize Last.fm in browser
+            </button>
+          </div>
+          <div
+            v-if="lastFMEnabled && lastFMAuthenticationStep === 1"
+            class="setting indented"
+          >
+            <p>
+              After you're done in the browser click "Finish Last.fm authentication"
+            </p>
+            <button @click="stepLastFMAuth">
+              Finish Last.fm authentication
+            </button>
           </div>
           <YTMDSetting
             v-if="lastFMEnabled"
@@ -444,19 +668,35 @@ async function openDownloadsFolder() {
             step="5"
             @change="settingsChanged"
           />
+          <YTMDSetting
+            v-model="enhancedMediaServiceEnabled"
+            type="checkbox"
+            restart-required
+            name="Enhanced media service"
+            description="An enhanced media service that can provide better media button controls"
+            :disabled="isDarwin"
+            disabled-message="This integration is not available on your platform"
+            beta
+            @change="settingChangedRequiresRestart"
+          />
         </div>
 
-        <div v-if="currentTab === 5" class="shortcuts-tab">
+        <div
+          v-if="currentTab === 5"
+          class="shortcuts-tab"
+        >
           <div class="setting">
             <p class="shortcut-title">
               Play/Pause<span
                 v-if="shortcutsPlayPauseRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutPlayPause" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutPlayPause"
+              @change="settingsChanged"
+            />
           </div>
           <div class="setting">
             <p class="shortcut-title">
@@ -464,10 +704,12 @@ async function openDownloadsFolder() {
                 v-if="shortcutsNextRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutNext" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutNext"
+              @change="settingsChanged"
+            />
           </div>
           <div class="setting">
             <p class="shortcut-title">
@@ -475,10 +717,12 @@ async function openDownloadsFolder() {
                 v-if="shortcutsPreviousRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutPrevious" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutPrevious"
+              @change="settingsChanged"
+            />
           </div>
           <div class="setting">
             <p class="shortcut-title">
@@ -486,10 +730,12 @@ async function openDownloadsFolder() {
                 v-if="shortcutsThumbsUpRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutThumbsUp" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutThumbsUp"
+              @change="settingsChanged"
+            />
           </div>
           <div class="setting">
             <p class="shortcut-title">
@@ -497,10 +743,12 @@ async function openDownloadsFolder() {
                 v-if="shortcutsThumbsDownRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutThumbsDown" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutThumbsDown"
+              @change="settingsChanged"
+            />
           </div>
           <div class="setting">
             <p class="shortcut-title">
@@ -508,10 +756,12 @@ async function openDownloadsFolder() {
                 v-if="shortcutsVolumeUpRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutVolumeUp" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutVolumeUp"
+              @change="settingsChanged"
+            />
           </div>
           <div class="setting">
             <p class="shortcut-title">
@@ -519,34 +769,92 @@ async function openDownloadsFolder() {
                 v-if="shortcutsVolumeDownRegisterFailed"
                 class="material-symbols-outlined register-error"
                 title="Failed to register keybind. Does another application have this keybind?"
-                >error</span
-              >
+              >error</span>
             </p>
-            <KeybindInput v-model="shortcutVolumeDown" @change="settingsChanged" />
+            <KeybindInput
+              v-model="shortcutVolumeDown"
+              @change="settingsChanged"
+            />
+          </div>
+          <div class="setting">
+            <p class="shortcut-title">
+              Mute Volume<span
+                v-if="shortcutsVolumeMuteRegisterFailed"
+                class="material-symbols-outlined register-error"
+                title="Failed to register keybind. Does another application have this keybind?"
+              >error</span>
+            </p>
+            <KeybindInput
+              v-model="shortcutVolumeMute"
+              @change="settingsChanged"
+            />
+          </div>
+          <div class="setting">
+            <p class="shortcut-title">
+              Toggle Shuffle<span
+                v-if="shortcutsToggleShuffleRegisterFailed"
+                class="material-symbols-outlined register-error"
+                title="Failed to register keybind. Does another application have this keybind?"
+              >error</span>
+            </p>
+            <KeybindInput
+              v-model="shortcutToggleShuffle"
+              @change="settingsChanged"
+            />
+          </div>
+          <div class="setting">
+            <p class="shortcut-title">
+              Toggle Repeat<span
+                v-if="shortcutsToggleRepeatRegisterFailed"
+                class="material-symbols-outlined register-error"
+                title="Failed to register keybind. Does another application have this keybind?"
+              >error</span>
+            </p>
+            <KeybindInput
+              v-model="shortcutToggleRepeat"
+              @change="settingsChanged"
+            />
           </div>
         </div>
 
-        <div v-if="currentTab === 727" class="extension-tab">
+        <div
+          v-if="currentTab === 727"
+          class="extension-tab"
+        >
           <table>
             <tbody>
               <tr>
                 <td>
-                  <img src="https://avatars.githubusercontent.com/u/3441846?s=60&v=4" alt="AdBlocker" />
+                  <img
+                    src="https://avatars.githubusercontent.com/u/3441846?s=60&v=4"
+                    alt="AdBlocker"
+                  >
                 </td>
                 <td>AdBlocker <small>by ghostery</small></td>
                 <td>
-                  <a target="_blank" href="https://github.com/ghostery/adblocker">
+                  <a
+                    target="_blank"
+                    href="https://github.com/ghostery/adblocker"
+                  >
                     <span class="material-symbols-outlined">open_in_new</span>
                   </a>
                 </td>
               </tr>
               <tr>
                 <td>
-                  <img src="https://github.com/lawfx/YoutubeNonStop/raw/master/images/yns128.png" alt="YoutubeNonStop" />
+                  <img
+                    src="https://github.com/lawfx/YoutubeNonStop/raw/master/images/yns128.png"
+                    alt="YoutubeNonStop"
+                  >
                 </td>
-                <td title="Auto-confirms 'Are you still listening?' popup">YoutubeNonStop <small>by lawfx</small></td>
+                <td title="Auto-confirms 'Are you still listening?' popup">
+                  YoutubeNonStop <small>by lawfx</small>
+                </td>
                 <td>
-                  <a target="_blank" href="https://github.com/lawfx/YoutubeNonStop">
+                  <a
+                    target="_blank"
+                    href="https://github.com/lawfx/YoutubeNonStop"
+                  >
                     <span class="material-symbols-outlined">open_in_new</span>
                   </a>
                 </td>
@@ -555,13 +863,23 @@ async function openDownloadsFolder() {
                 <td>
                   <span class="material-symbols-outlined app-icon">download</span>
                 </td>
-                <td title="Adds a Download option to the song menu (⋮)">YouTube Downloader <small>via yt-dlp</small></td>
+                <td title="Adds a Download option to the song menu (⋮)">
+                  YouTube Downloader <small>via yt-dlp</small>
+                </td>
                 <td>
                   <div class="actions">
-                    <button type="button" title="Open downloads folder" @click="openDownloadsFolder">
+                    <button
+                      type="button"
+                      title="Open downloads folder"
+                      @click="openDownloadsFolder"
+                    >
                       <span class="material-symbols-outlined">folder_open</span>
                     </button>
-                    <a target="_blank" href="https://github.com/yt-dlp/yt-dlp" title="yt-dlp on GitHub">
+                    <a
+                      target="_blank"
+                      href="https://github.com/yt-dlp/yt-dlp"
+                      title="yt-dlp on GitHub"
+                    >
                       <span class="material-symbols-outlined">open_in_new</span>
                     </a>
                   </div>
@@ -571,46 +889,120 @@ async function openDownloadsFolder() {
           </table>
         </div>
 
-        <div v-if="currentTab === 99" class="about-tab" :style="{ '--about-tab-background-image': `url(${ImSoFreeImage})` }">
-          <img class="icon" :src="logo" />
-          <h2 class="app-name">YouTube Music Desktop App (NO ADS)</h2>
-          <div class="made-by" style="text-align: center">
-            <span>Made by YTMDesktop Team</span><br />
+        <div
+          v-if="currentTab === 99"
+          class="about-tab"
+          :style="{ '--about-tab-background-image': `url(${ImSoFreeImage})` }"
+        >
+          <img
+            class="icon"
+            :src="logo"
+          >
+          <h2 class="app-name">
+            YouTube Music Desktop App (NO ADS)
+          </h2>
+          <div class="made-by">
+            <span>Made by YTMDesktop Team</span><br>
             <span>And modified by ItsTauTvyDas to enhance your listening!</span>
           </div>
           <template v-if="!autoUpdaterDisabled">
-            <button
-              v-if="!updateDownloaded"
-              :disabled="!(!checkingForUpdate && !updateAvailable && !updateDownloaded)"
-              class="update-check-button"
-              @click="checkForUpdates"
+            <template v-if="updateDownloaded">
+              <button
+                class="update-button"
+                @click="restartApplicationForUpdate"
+              >
+                <span class="material-symbols-outlined">upgrade</span>{{ isLinux ? `Install ${updateVersion}` : `Restart to update to ${updateVersion}` }}
+              </button>
+            </template>
+            <template v-else-if="updateProgress !== null">
+              <p class="updating">
+                <span class="material-symbols-outlined">progress_activity</span>Downloading {{ updateVersion }}... {{ updateProgress }}%
+              </p>
+            </template>
+            <template v-else-if="updateReleases && updateReleases.length > 0">
+              <div class="update-picker">
+                <select v-model="selectedUpdateVersion">
+                  <option
+                    v-for="release in updateReleases"
+                    :key="release.version"
+                    :value="release.version"
+                  >
+                    {{ release.version }}{{ release.prerelease ? " (pre-release)" : "" }}
+                  </option>
+                </select>
+                <button
+                  class="update-button"
+                  :disabled="!selectedUpdateVersion"
+                  @click="installSelectedUpdate"
+                >
+                  <span class="material-symbols-outlined">download</span>Install
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <button
+                :disabled="loadingUpdateReleases || checkingForUpdate"
+                class="update-check-button"
+                @click="checkForUpdates"
+              >
+                <span class="material-symbols-outlined">update</span>Check for updates
+              </button>
+              <p
+                v-if="loadingUpdateReleases || checkingForUpdate"
+                class="updating"
+              >
+                <span class="material-symbols-outlined">progress_activity</span>Checking for updates...
+              </p>
+              <p
+                v-else-if="updateReleases && updateReleases.length === 0"
+                class="no-update"
+              >
+                You're on the newest version
+              </p>
+            </template>
+            <p
+              v-if="updateReleasesError || updateErrored"
+              class="no-update"
             >
-              <span class="material-symbols-outlined">update</span>Check for updates
-            </button>
-            <button v-if="updateDownloaded" class="update-button" @click="restartApplicationForUpdate">
-              <span class="material-symbols-outlined">upgrade</span>Restart to update
-            </button>
-            <p v-if="checkingForUpdate && !updateAvailable && !updateDownloaded" class="updating">
-              <span class="material-symbols-outlined">progress_activity</span>Checking for updates...
+              Update failed, check your connection or
+              <a
+                href="#"
+                @click.prevent="openReleasesPage"
+              >download it manually</a>
             </p>
-            <p v-if="updateAvailable && !updateDownloaded" class="updating">
-              <span class="material-symbols-outlined">progress_activity</span>Downloading update...
-            </p>
-            <p v-if="updateNotAvailable" class="no-update">Update not available</p>
           </template>
           <template v-if="autoUpdaterDisabled">
-            <button disabled class="update-check-button"><span class="material-symbols-outlined">update</span>Check for updates</button>
-            <p class="no-auto-updater" style="text-align: center">Auto updater disabled, because this breaks the adblocker. For now, check updates manually.</p>
+            <button
+              class="update-check-button"
+              @click="openReleasesPage"
+            >
+              <span class="material-symbols-outlined">open_in_new</span>Open releases page
+            </button>
+            <p class="no-auto-updater">
+              Updates can't be installed automatically on this platform or build
+            </p>
           </template>
           <span class="version-info">
-            <p class="version">Version: {{ ytmdVersion }}</p>
-            <p class="branch">Branch: {{ ytmdBranch }}</p>
-            <p class="commit">Commit: {{ ytmdCommitHash }}</p>
+            <p>Version: {{ ytmdVersion }}</p>
+            <p>Branch: {{ ytmdBranch ?? "None" }}</p>
+            <p>Commit: {{ ytmdCommitHash ?? "None" }}</p>
+            <div class="divider"></div>
+            <p>Electron: {{ processVersions.electron }}</p>
+            <p>Chrome: {{ processVersions.chrome }}</p>
           </span>
           <div class="links">
-            <a href="https://github.com/ytmdesktop/ytmdesktop" target="_blank">YTMDesktop Team GitHub</a>
-            <a href="https://github.com/ItsTauTvyDas/ytmdesktop-with-adblocker" target="_blank">ItsTauTvyDas GitHub</a>
-            <a href="https://ytmdesktop.github.io/" target="_blank">Website</a>
+            <a
+              href="https://github.com/ytmdesktop/ytmdesktop"
+              target="_blank"
+            >YTMDesktop Team GitHub</a>
+            <a
+              href="https://github.com/ItsTauTvyDas/ytmdesktop-with-adblocker"
+              target="_blank"
+            >ItsTauTvyDas GitHub</a>
+            <a
+              href="https://ytmdesktop.github.io/"
+              target="_blank"
+            >Website</a>
           </div>
         </div>
       </div>
@@ -725,11 +1117,33 @@ async function openDownloadsFolder() {
   background-repeat: no-repeat;
 }
 
+.about-tab .no-auto-updater,
+.about-tab .no-update {
+  text-align: center;
+}
+
+.about-tab .no-update a {
+  color: #bbbbbb;
+}
+
+.update-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-picker select {
+  background-color: #212121;
+  color: #ffffff;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
 .extension-tab table {
   width: 100%;
   border-collapse: collapse;
   color: #fff;
-  font-family: Arial, sans-serif;
 }
 
 .extension-tab table td {
@@ -798,15 +1212,20 @@ async function openDownloadsFolder() {
   margin: 0;
 }
 
-.version-info .version,
-.version-info .branch,
-.version-info .commit {
+.version-info p {
   margin: 4px 0;
   color: #bbbbbb;
 }
 
+.version-info .divider {
+  background-color: #414141;
+  height: 1px;
+  margin: 8px 0;
+}
+
 .made-by {
   margin: 16px 0;
+  text-align: center;
 }
 
 .links {
