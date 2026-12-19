@@ -127,12 +127,12 @@ export default class LastFMClient {
       const strippedParams = Object.fromEntries(
         Object.entries(params).filter(([_, value]) => value != null && value != undefined),
       );
-      const body = {
+      const body: Record<string, string> = {
         ...strippedParams,
         method,
         api_key: this.apiKey,
       };
-      if (authenticated) body.sk = this.sessionKey;
+      if (authenticated) body.sk = this.sessionKey as string;
       body.api_sig = this.sign(body);
       body.format = "json";
 
